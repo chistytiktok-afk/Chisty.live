@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chisty Live - TV Remote Support</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body { 
+            background-color: #0c0c0e; 
+            color: #ffffff; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow-x: hidden;
+        }
+        /* টিভি রিমোটের ফোকাস স্টাইল - এটি রিমোট দিয়ে সিলেক্ট করলে জ্বলবে */
+        .channel-card:focus { 
+            border-color: #ff6600 !important; 
+            background-color: #27272a !important;
+            transform: scale(1.08); 
+            outline: 3px solid #ff6600;
+            box-shadow: 0 0 15px rgba(255, 102, 0, 0.6);
+        }
+        /* ভিডিও প্লেয়ার রিমোট ফোকাস */
+        #video-container:focus {
+            outline: 3px solid #ff6600;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="flex justify-between items-center mb-4 border-b border-gray-800 pb-3">
+        <h1 class="text-xl md:text-2xl font-bold text-orange-500 flex items-center gap-2">
+            📺 Chisty Smart IPTV Player
+        </h1>
+        <p class="text-xs text-gray-400 bg-zinc-900 px-3 py-1 rounded-full border border-zinc-800">🎮 রিমোট কন্ট্রোল মোড সচল</p>
+    </div>
+
+    <div id="video-container" tabindex="1" class="max-w-4xl mx-auto mb-6 bg-black rounded-xl overflow-hidden shadow-2xl border border-gray-800 transition-all">
+        <video id="video" controls autoplay class="w-full aspect-video"></video>
+        <div class="p-3 bg-zinc-900 border-t border-gray-800 flex justify-between items-center">
+            <h2 id="current-channel" class="text-sm md:text-base font-semibold text-orange-400">চ্যানেল লোড হচ্ছে...</h2>
+            <span class="text-xs text-gray-500">[রিমোটের OK চাপলে ফুলস্ক্রিন হবে]</span>
+        </div>
+    </div>
+
+    <div id="channel-container" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-12">
+        </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const videoContainer = document.getElementById('video-container');
+        const hls = new Hls();
+        const channelContainer = document.getElementById('channel-container');
+        const currentChannelTitle = document.getElementById('current-channel');
+
+        let channels = [];
+
+        // M3U প্লেলিস্ট রিড করা
+        async function loadIPTV() {
+            try {
+                const response = await fetch('playlist.m3u');
+                const data = await response.text();
+                const lines = data.split('\n');
+                
+                let currentName = "";
+                let currentLogo = "";
+
+                for (let i = 0; i < lines.length; i++) {
+                    let line = lines[i].trim();
+                    if (line.startsWith('#EXTINF:')) {
+                        const logoMatch = line.match(/tvg-logo="([^"]*)"/);
+                        currentLogo = logoMatch ? logoMatch[1] : "https://via.placeholder.com/150?text=TV";
+                        
+                        const nameParts = line.split(',');
+                        currentName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : "Unknown Channel";
+                    } else if (line.startsWith('http')) {
+                        if (currentName) {
+                            channels.push({ name: currentName, logo: currentLogo, url: line });
+                        }
+                        currentName = "";
+                        currentLogo = "";
+                    }
+                }
+
+                displayChannels();
+            } catch (error) {
+                console.error("প্লেলিস্ট লোড করতে ব্যর্থ:", error);
+                currentChannelTitle.innerText = "প্লেলিস্ট পাওয়া যায়নি! playlist.m3u ফাইলটি চেক করুন।";
+            }
+        }
+
+        // স্ক্রিনে চ্যানেল দেখানোর লজিক
+        function displayChannels() {
+            channelContainer.innerHTML = "";
+            channels.forEach((channel, index) => {
+                const card = document.createElement('button');
+                // tabindex ২ থেকে শুরু হবে কারণ ১ নম্বর হচ্ছে ভিডিও প্লেয়ার নিজেই
+                card.tabIndex = index + 2; 
+                card.className = "channel-card bg-zinc-900 p-3 rounded-xl border border-zinc-800 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all duration-150 hover:bg-zinc-800 w-full text-left focus:outline-none";
+                
+                card.innerHTML = `
+                    <img src="${channel.logo}" alt="${channel.name}" class="h-14 w-full object-contain" onerror="this.src='https://cdn-icons-png.flaticon.com/512/716/716429.png'">
+                    <p class="text-xs font-semibold text-center truncate w-full text-zinc-300">${channel.name}</p>
+                `;
+
+                // ক্লিক বা রিমোটের OK প্রেস করলে চ্যানেল চলবে
+                card.addEventListener('click', () => playVideo(channel.url, channel.name));
+                
+                channelContainer.appendChild(card);
+
+                // প্রথমবার প্রথম চ্যানেলটি লোড হবে
+                if (index === 0) {
+                    playVideo(channel.url, channel.name);
+                    // অটোমেটিক প্রথম চ্যানেলে রিমোটের ফোকাস সেট করা
+                    setTimeout(() => card.focus(), 500);
+                }
+            });
+        }
+
+        // ভিডিও প্লে করার মেইন ফাংশন
+        function playVideo(url, name) {
+            currentChannelTitle.innerText = "এখন চলছে: " + name;
+            if (Hls.isSupported()) {
+                hls.loadSource(url);
+                hls.attachMedia(video);
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    video.play().catch(e => console.log("অটো-প্লে ব্লক হয়েছে"));
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.src = url;
+                video.addEventListener('loadedmetadata', function() {
+                    video.play();
+                });
+            }
+        }
+
+        // --- টিভি রিমোটের স্পেশাল ডিরেকশন (D-Pad) কন্ট্রোল লজিক ---
+        document.addEventListener('keydown', function(e) {
+            const active = document.activeElement;
+            const cards = Array.from(document.querySelectorAll('.channel-card'));
+            const currentIndex = cards.indexOf(active);
+
+            // টিভিতে কতগুলো কলাম আছে তা বের করা (রেসপনসিভ গ্রিড অনুযায়ী)
+            let columns = 2; // মোবাইল বা ছোট টিভি
+            if (window.innerWidth >= 640) columns = 3;
+            if (window.innerWidth >= 768) columns = 4;
+            if (window.innerWidth >= 1024) columns = 6; // বড় স্মার্ট টিভি
+
+            switch(e.key) {
+                case 'ArrowRight': // রিমোটের ডান বাটন
+                    if (currentIndex >= 0 && currentIndex < cards.length - 1) {
+                        cards[currentIndex + 1].focus();
+                    }
+                    break;
+                case 'ArrowLeft': // রিমোটের বাম বাটন
+                    if (currentIndex > 0) {
+                        cards[currentIndex - 1].focus();
+                    } else if (active === videoContainer) {
+                        // প্লেয়ারে থাকলে কিছু হবে না
+                    }
+                    break;
+                case 'ArrowDown': // রিমোটের নিচের বাটন
+                    if (active === videoContainer) {
+                        if (cards.length > 0) cards[0].focus();
+                    } else if (currentIndex >= 0 && currentIndex + columns < cards.length) {
+                        cards[currentIndex + columns].focus();
+                    }
+                    break;
+                case 'ArrowUp': // রিমোটের উপরের বাটন
+                    if (currentIndex >= 0 && currentIndex - columns >= 0) {
+                        cards[currentIndex - columns].focus();
+                    } else if (currentIndex >= 0 && currentIndex < columns) {
+                        // একদম প্রথম লাইনে থাকলে উপরে চাপলে ভিডিও প্লেয়ারে ফোকাস যাবে
+                        videoContainer.focus();
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                    break;
+                case 'Enter': // রিমোটের মাঝখানের OK বাটন
+                    if (active === videoContainer) {
+                        // প্লেয়ারে থাকা অবস্থায় OK চাপলে ফুলস্ক্রিন হবে
+                        if (video.requestFullscreen) video.requestFullscreen();
+                        else if (video.webkitRequestFullscreen) video.webkitRequestFullscreen();
+                    }
+                    break;
+            }
+        });
+
+        // অ্যাপ চালু হলে রান হবে
+        window.onload = loadIPTV;
+    </script>
+</body>
+</html>
